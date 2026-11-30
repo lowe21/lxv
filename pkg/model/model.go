@@ -3,8 +3,11 @@ package model
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"sort"
 	"time"
+
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gcode"
@@ -21,26 +24,54 @@ type DAO[T any] interface {
 	Entity() *T
 }
 
-func Transaction[T any](ctx context.Context, dao DAO[T], fn func(context.Context, gdb.TX) error) (err error) {
+func Transaction[T any](ctx context.Context, dao DAO[T], fn func(context.Context, gdb.TX) error, opts ...Option) (err error) {
 	if fn != nil {
+		if ctx == nil {
+			ctx = dao.Ctx(ctx).GetCtx()
+		}
+
 		inTransaction := gdb.TXFromCtx(ctx, dao.DB().GetGroup()) != nil
-
 		invalidator := cacheInvalidatorFromCtx(ctx)
-		if invalidator == nil {
-			if inTransaction {
-				return errcode.New(gcode.CodeDbOperationError, "transaction context missing cache invalidator")
+		if inTransaction && invalidator == nil {
+			return errcode.New(gcode.CodeDbOperationError, "transaction context missing cache invalidator")
+		}
+
+		options := parseOptions(opts...)
+
+		for retry := range options.txRetries + 1 {
+			if err = ctx.Err(); err != nil {
+				return
 			}
-			invalidator = &cacheInvalidator{}
-		}
 
-		if err = dao.Ctx(ctx).Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
-			return fn(context.WithValue(ctx, invalidatorCtxKey, invalidator), tx)
-		}); err != nil {
-			return
-		}
+			retryInvalidator := invalidator
+			if !inTransaction {
+				retryInvalidator = &cacheInvalidator{}
+			}
 
-		if !inTransaction {
-			invalidator.Flush(ctx, dao.DB())
+			if err = dao.Ctx(ctx).Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+				return fn(context.WithValue(ctx, invalidatorCtxKey, retryInvalidator), tx)
+			}); err == nil {
+				if !inTransaction {
+					retryInvalidator.Flush(ctx, dao.DB())
+					if invalidator != nil {
+						invalidator.Merge(retryInvalidator)
+					}
+				}
+				return
+			}
+
+			if inTransaction || retry == options.txRetries {
+				return
+			}
+			if mysqlError, ok := errors.AsType[*mysql.MySQLError](err); !ok || mysqlError.Number != 1213 {
+				return
+			}
+
+			select {
+			case <-time.After(10 * time.Millisecond << min(retry, 3)):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
 	}
 

@@ -70,6 +70,17 @@ func (c *cacheInvalidator) Flush(ctx context.Context, db gdb.DB) {
 	}
 }
 
+func (c *cacheInvalidator) Merge(invalidator *cacheInvalidator) {
+	invalidator.rwMutex.RLock()
+	defer invalidator.rwMutex.RUnlock()
+
+	for group, keys := range invalidator.keys {
+		for key := range keys {
+			c.SetKey(group, key)
+		}
+	}
+}
+
 type cacheInvalidatorCtxKey struct{}
 
 var invalidatorCtxKey = cacheInvalidatorCtxKey{}

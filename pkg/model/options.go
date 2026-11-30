@@ -28,6 +28,7 @@ type Options struct {
 	page             int
 	limit            int
 	forUpdate        bool
+	txRetries        int
 }
 
 type Option func(*Options)
@@ -138,6 +139,14 @@ func WithLimit(limit int) Option {
 func WithForUpdate() Option {
 	return func(options *Options) {
 		options.forUpdate = true
+	}
+}
+
+func WithTXRetries(txRetries int) Option {
+	return func(options *Options) {
+		if txRetries > 0 {
+			options.txRetries = txRetries
+		}
 	}
 }
 
