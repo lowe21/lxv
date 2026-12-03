@@ -9,7 +9,6 @@ import (
 	"github.com/go-redsync/redsync/v4"
 
 	"github.com/gogf/gf/v2/errors/gerror"
-	"github.com/gogf/gf/v2/frame/g"
 )
 
 type RedMutex struct {
@@ -19,12 +18,13 @@ type RedMutex struct {
 	extendCancel context.CancelFunc
 }
 
-func (r *RedMutex) Lock(ctx context.Context) (err error) {
+func (r *RedMutex) Lock(ctx context.Context) (lockCtx context.Context, err error) {
 	if r.locked.Load() {
-		return redsync.ErrFailed
+		err = redsync.ErrFailed
+		return
 	}
 
-	lockCtx := ctx
+	lockCtx = ctx
 	lockCancel := context.CancelFunc(nil)
 
 	if r.options.LockTimeout > 0 {
@@ -34,20 +34,21 @@ func (r *RedMutex) Lock(ctx context.Context) (err error) {
 
 	if err = r.mutex.LockContext(lockCtx); err == nil {
 		r.locked.Store(true)
-		r.extend(ctx)
+		lockCtx = r.extend(ctx)
 	}
 
 	return
 }
 
-func (r *RedMutex) TryLock(ctx context.Context) (err error) {
+func (r *RedMutex) TryLock(ctx context.Context) (lockCtx context.Context, err error) {
 	if r.locked.Load() {
-		return redsync.ErrFailed
+		err = redsync.ErrFailed
+		return
 	}
 
 	if err = r.mutex.TryLockContext(ctx); err == nil {
 		r.locked.Store(true)
-		r.extend(ctx)
+		lockCtx = r.extend(ctx)
 	}
 
 	return
@@ -78,29 +79,38 @@ func (r *RedMutex) Unlock(ctx context.Context) (err error) {
 	return
 }
 
-func (r *RedMutex) extend(ctx context.Context) {
-	extendCtx, extendCancel := context.WithCancel(ctx)
-	r.extendCancel = extendCancel
+func (r *RedMutex) extend(ctx context.Context) (extendCtx context.Context) {
+	extendCtx, extendCancel := context.WithCancelCause(ctx)
+	r.extendCancel = func() {
+		extendCancel(context.Canceled)
+	}
 
 	go func() {
 		ticker := time.NewTicker(r.options.Expiry / 3)
 		defer func() {
 			ticker.Stop()
-			extendCancel()
+			extendCancel(context.Canceled)
 		}()
 
 		for {
 			select {
 			case <-ticker.C:
-				if _, err := r.mutex.ExtendContext(extendCtx); err != nil {
+				status, err := r.mutex.ExtendContext(extendCtx)
+				if err != nil || !status {
 					if extendCtx.Err() != nil {
 						return
 					}
-					g.Log().Error(ctx, err)
+					if err == nil {
+						err = redsync.ErrExtendFailed
+					}
+					extendCancel(err)
+					return
 				}
 			case <-extendCtx.Done():
 				return
 			}
 		}
 	}()
+
+	return
 }
