@@ -20,3 +20,10 @@ func PolygonRaw(coords [][]float64) gdb.Raw {
 
 	return gdb.Raw("ST_GeomFromText('POLYGON((" + gstr.Join(points, ", ") + "))', 0)")
 }
+
+func Increment(column string, value float64) *gdb.Counter {
+	return &gdb.Counter{
+		Field: column,
+		Value: value,
+	}
+}
