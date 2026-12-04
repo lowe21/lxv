@@ -57,18 +57,18 @@ func APIRequest(authHandler AuthHandler, permHandler PermHandler, preHandler Pre
 		if auth {
 			authorization := request.Header.Get("Authorization")
 			if authorization == "" {
-				err = errcode.New(errcode.ErrAuthFailed, "Authorization header is empty")
+				err = errcode.New(errcode.ErrUnauthorized, "Authorization header is empty")
 				return
 			}
 
 			fields := gstr.Fields(authorization)
 			if len(fields) != 2 || !gstr.Equal(fields[0], "Bearer") {
-				err = errcode.New(errcode.ErrAuthFailed, "Authorization header is invalid")
+				err = errcode.New(errcode.ErrUnauthorized, "Authorization header is invalid")
 				return
 			}
 
 			if authHandler == nil {
-				err = errcode.New(errcode.ErrAuthFailed, "authHandler is nil")
+				err = errcode.New(errcode.ErrUnauthorized, "authHandler is nil")
 				return
 			}
 
@@ -77,11 +77,11 @@ func APIRequest(authHandler AuthHandler, permHandler PermHandler, preHandler Pre
 				return
 			}
 			if payload == nil {
-				err = errcode.New(errcode.ErrAuthFailed, "payload is nil")
+				err = errcode.New(errcode.ErrUnauthorized, "payload is nil")
 				return
 			}
 			if payload.SessionKey == "" {
-				err = errcode.New(errcode.ErrAuthFailed, "sessionKey is empty")
+				err = errcode.New(errcode.ErrUnauthorized, "sessionKey is empty")
 				return
 			}
 		}

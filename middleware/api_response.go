@@ -29,9 +29,10 @@ var (
 			errcode.ErrInvalidParam:     http.StatusBadRequest,
 			errcode.ErrInvalidSign:      http.StatusBadRequest,
 			errcode.ErrInvalidToken:     http.StatusUnauthorized,
-			errcode.ErrAuthFailed:       http.StatusUnauthorized,
-			errcode.ErrValidationFailed: http.StatusBadRequest,
+			errcode.ErrUnauthorized:     http.StatusUnauthorized,
 			errcode.ErrPermissionDenied: http.StatusForbidden,
+			errcode.ErrNotFound:         http.StatusNotFound,
+			errcode.ErrValidationFailed: http.StatusBadRequest,
 		} {
 			subCode, _ := errcode.Parse(err)
 			data[subCode] = status
