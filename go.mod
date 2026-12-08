@@ -6,14 +6,14 @@ require (
 	dubbo.apache.org/dubbo-go/v3 v3.3.2
 	github.com/alibaba/sentinel-golang v1.0.4
 	github.com/apache/dubbo-go-hessian2 v1.12.5
-	github.com/go-redsync/redsync/v4 v4.18.1
+	github.com/go-redsync/redsync/v4 v4.18.2
 	github.com/go-sql-driver/mysql v1.11.0
-	github.com/gogf/gf/contrib/drivers/mysql/v2 v2.10.6
-	github.com/gogf/gf/contrib/nosql/redis/v2 v2.10.6
-	github.com/gogf/gf/contrib/trace/otlpgrpc/v2 v2.10.6
-	github.com/gogf/gf/v2 v2.10.6
+	github.com/gogf/gf/contrib/drivers/mysql/v2 v2.10.7
+	github.com/gogf/gf/contrib/nosql/redis/v2 v2.10.7
+	github.com/gogf/gf/contrib/trace/otlpgrpc/v2 v2.10.7
+	github.com/gogf/gf/v2 v2.10.7
 	github.com/golang-jwt/jwt/v5 v5.4.0
-	github.com/gorilla/websocket v1.5.3
+	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/olekukonko/tablewriter v1.1.5
 	github.com/rabbitmq/amqp091-go v1.17.0
 	github.com/redis/go-redis/v9 v9.24.1
