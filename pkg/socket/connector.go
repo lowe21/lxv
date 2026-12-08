@@ -5,11 +5,14 @@ import (
 	"maps"
 	"sync"
 
+	"github.com/redis/go-redis/v9"
+
 	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/util/gconv"
 )
 
-const (
-	addClientScript = `
+var (
+	addClientScript = redis.NewScript(`
 local nodeID = redis.call('HGET', KEYS[1], ARGV[1])
 local token = ''
 if nodeID and nodeID ~= ARGV[2] then
@@ -19,18 +22,16 @@ redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
 redis.call('HSET', KEYS[2], ARGV[1], ARGV[3])
 redis.call('EXPIRE', KEYS[2], ARGV[4])
 return {nodeID or '', token}
-`
-
-	renewClientsScript = `
+`)
+	renewClientsScript = redis.NewScript(`
 local ttl = ARGV[1]
 for i = 2, #ARGV, 2 do
     redis.call('HSETNX', KEYS[1], ARGV[i], ARGV[i + 1])
 end
 redis.call('EXPIRE', KEYS[1], ttl)
 return 1
-`
-
-	deleteClientScript = `
+`)
+	deleteClientScript = redis.NewScript(`
 local token = redis.call('HGET', KEYS[2], ARGV[1])
 if token and token == ARGV[3] then
     if redis.call('HGET', KEYS[1], ARGV[1]) == ARGV[2] then
@@ -40,9 +41,8 @@ if token and token == ARGV[3] then
     return 1
 end
 return 0
-`
-
-	deleteNodeClientScript = `
+`)
+	deleteNodeClientScript = redis.NewScript(`
 local deleted = 0
 for i = 1, #ARGV, 2 do
     local clientID = ARGV[i]
@@ -53,7 +53,7 @@ for i = 1, #ARGV, 2 do
     end
 end
 return deleted
-`
+`)
 )
 
 type Connector struct {
@@ -82,10 +82,10 @@ func (c *Connector) GetClients(group ...string) (clients map[string]*Client) {
 
 func (c *Connector) AddClient(ctx context.Context, client *Client) (err error) {
 	c.rwMutex.Lock()
-	value, err := c.redis.Eval(ctx, addClientScript, 2, []string{
+	value, err := addClientScript.Run(ctx, c.redis.Client().(redis.UniversalClient), []string{
 		c.groupKey(client.group),
 		c.groupNodeKey(c.options.NodeID, client.group),
-	}, []any{client.id, c.options.NodeID, client.token, int64(c.options.NodeTTL.Seconds()), c.groupNodeKey("", client.group)})
+	}, client.id, c.options.NodeID, client.token, int64(c.options.NodeTTL.Seconds()), c.groupNodeKey("", client.group)).Result()
 	if err != nil {
 		c.rwMutex.Unlock()
 		return
@@ -102,7 +102,7 @@ func (c *Connector) AddClient(ctx context.Context, client *Client) (err error) {
 	}
 	c.rwMutex.Unlock()
 
-	data := value.Strings()
+	data := gconv.Strings(value)
 	nodeID, token := data[0], data[1]
 
 	if nodeID != "" && nodeID != c.options.NodeID && token != "" {
@@ -139,7 +139,7 @@ func (c *Connector) RenewClients(ctx context.Context, group string) (err error) 
 		for _, client := range clients {
 			args = append(args, client.id, client.token)
 		}
-		_, err = c.redis.Eval(ctx, renewClientsScript, 1, []string{key}, args)
+		_, err = renewClientsScript.Run(ctx, c.redis.Client().(redis.UniversalClient), []string{key}, args...).Result()
 	}
 
 	return
@@ -160,10 +160,10 @@ func (c *Connector) DeleteClient(client *Client) (err error) {
 	c.rwMutex.Unlock()
 
 	if isDeleted {
-		_, err = c.redis.Eval(context.Background(), deleteClientScript, 2, []string{
+		_, err = deleteClientScript.Run(context.Background(), c.redis.Client().(redis.UniversalClient), []string{
 			c.groupKey(client.group),
 			c.groupNodeKey(c.options.NodeID, client.group),
-		}, []any{client.id, c.options.NodeID, client.token})
+		}, client.id, c.options.NodeID, client.token).Result()
 	}
 
 	return
@@ -214,10 +214,10 @@ func (c *Connector) DeleteNodeClients(ctx context.Context, nodeID string, client
 		args = append(args, clientID, nodeID)
 	}
 
-	_, err = c.redis.Eval(ctx, deleteNodeClientScript, 2, []string{
+	_, err = deleteNodeClientScript.Run(ctx, c.redis.Client().(redis.UniversalClient), []string{
 		c.groupKey(group...),
 		c.groupNodeKey(nodeID, group...),
-	}, args)
+	}, args...).Result()
 
 	return
 }
