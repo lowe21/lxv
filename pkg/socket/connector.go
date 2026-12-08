@@ -8,7 +8,6 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/gogf/gf/v2/frame/g"
-	"github.com/gogf/gf/v2/util/gconv"
 )
 
 var (
@@ -82,10 +81,10 @@ func (c *Connector) GetClients(group ...string) (clients map[string]*Client) {
 
 func (c *Connector) AddClient(ctx context.Context, client *Client) (err error) {
 	c.rwMutex.Lock()
-	value, err := addClientScript.Run(ctx, c.redis.Client().(redis.UniversalClient), []string{
+	values, err := addClientScript.Run(ctx, c.redis.Client().(redis.UniversalClient), []string{
 		c.groupKey(client.group),
 		c.groupNodeKey(c.options.NodeID, client.group),
-	}, client.id, c.options.NodeID, client.token, int64(c.options.NodeTTL.Seconds()), c.groupNodeKey("", client.group)).Result()
+	}, client.id, c.options.NodeID, client.token, int64(c.options.NodeTTL.Seconds()), c.groupNodeKey("", client.group)).StringSlice()
 	if err != nil {
 		c.rwMutex.Unlock()
 		return
@@ -102,8 +101,7 @@ func (c *Connector) AddClient(ctx context.Context, client *Client) (err error) {
 	}
 	c.rwMutex.Unlock()
 
-	data := gconv.Strings(value)
-	nodeID, token := data[0], data[1]
+	nodeID, token := values[0], values[1]
 
 	if nodeID != "" && nodeID != c.options.NodeID && token != "" {
 		if err := c.broadcaster.CloseClient(ctx, []byte("already connected elsewhere"), nodeID, []string{client.id}, map[string]string{
@@ -139,7 +137,7 @@ func (c *Connector) RenewClients(ctx context.Context, group string) (err error) 
 		for _, client := range clients {
 			args = append(args, client.id, client.token)
 		}
-		_, err = renewClientsScript.Run(ctx, c.redis.Client().(redis.UniversalClient), []string{key}, args...).Result()
+		err = renewClientsScript.Run(ctx, c.redis.Client().(redis.UniversalClient), []string{key}, args...).Err()
 	}
 
 	return
@@ -160,10 +158,10 @@ func (c *Connector) DeleteClient(client *Client) (err error) {
 	c.rwMutex.Unlock()
 
 	if isDeleted {
-		_, err = deleteClientScript.Run(context.Background(), c.redis.Client().(redis.UniversalClient), []string{
+		err = deleteClientScript.Run(context.Background(), c.redis.Client().(redis.UniversalClient), []string{
 			c.groupKey(client.group),
 			c.groupNodeKey(c.options.NodeID, client.group),
-		}, client.id, c.options.NodeID, client.token).Result()
+		}, client.id, c.options.NodeID, client.token).Err()
 	}
 
 	return
@@ -214,12 +212,10 @@ func (c *Connector) DeleteNodeClients(ctx context.Context, nodeID string, client
 		args = append(args, clientID, nodeID)
 	}
 
-	_, err = deleteNodeClientScript.Run(ctx, c.redis.Client().(redis.UniversalClient), []string{
+	return deleteNodeClientScript.Run(ctx, c.redis.Client().(redis.UniversalClient), []string{
 		c.groupKey(group...),
 		c.groupNodeKey(nodeID, group...),
-	}, args...).Result()
-
-	return
+	}, args...).Err()
 }
 
 func (c *Connector) groupName(group ...string) (name string) {
