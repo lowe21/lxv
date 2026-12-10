@@ -251,6 +251,18 @@ func Insert[T any](ctx context.Context, dao DAO[T], do any, opts ...Option) (aff
 	return result.RowsAffected()
 }
 
+func InsertOrFail[T any](ctx context.Context, dao DAO[T], do any, opts ...Option) (err error) {
+	affected, err := Insert(ctx, dao, do, opts...)
+	if err != nil {
+		return
+	}
+	if affected == 0 {
+		err = errcode.ErrOperationFailed
+	}
+
+	return
+}
+
 func UpdateOne[T any](ctx context.Context, dao DAO[T], do any, opts ...Option) (affected int64, err error) {
 	options := parseOptions(opts...)
 	if len(options.uk) == 0 {
