@@ -2,6 +2,7 @@ package socket
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/gogf/gf/v2/container/garray"
@@ -31,6 +32,11 @@ type Broadcaster struct {
 func (b *Broadcaster) Subscribe(ctx context.Context) {
 	for {
 		conn, _, err := b.redis.GroupPubSub().Subscribe(ctx, b.channelKey())
+		closeConn := sync.OnceFunc(func() {
+			if conn != nil {
+				_ = conn.Close(nil)
+			}
+		})
 		if err != nil {
 			g.Log().Errorf(ctx, "subscribe error, %v", err)
 		} else {
@@ -39,7 +45,7 @@ func (b *Broadcaster) Subscribe(ctx context.Context) {
 				select {
 				case <-done:
 				case <-ctx.Done():
-					_ = conn.Close(nil)
+					closeConn()
 				}
 			}()
 
@@ -94,9 +100,7 @@ func (b *Broadcaster) Subscribe(ctx context.Context) {
 			}
 		}
 
-		if conn != nil {
-			_ = conn.Close(ctx)
-		}
+		closeConn()
 
 		select {
 		case <-time.After(b.options.NodeHeartbeat):
