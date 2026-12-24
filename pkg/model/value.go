@@ -7,12 +7,9 @@ import (
 
 func PolygonRaw(coords [][][]float64) gdb.Raw {
 	texts := make([]string, 0, len(coords))
-	for _, coord := range coords {
-		points := make([]string, 0, len(coord)+1)
-		for _, point := range coord {
-			if len(point) != 2 {
-				continue
-			}
+	for i := range coords {
+		points := make([]string, 0, len(coords[i])+1)
+		for _, point := range coords[i] {
 			points = append(points, gstr.JoinAny(point, " "))
 		}
 		if len(points) > 0 && points[0] != points[len(points)-1] {
