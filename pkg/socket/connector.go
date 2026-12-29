@@ -104,7 +104,7 @@ func (c *Connector) AddClient(ctx context.Context, client *Client) (err error) {
 	nodeID, token := values[0], values[1]
 
 	if nodeID != "" && nodeID != c.options.NodeID && token != "" {
-		if err := c.broadcaster.CloseClient(ctx, []byte("already connected elsewhere"), nodeID, []string{client.id}, map[string]string{
+		if err := c.broadcaster.Close(ctx, []byte("already connected elsewhere"), nodeID, []string{client.id}, map[string]string{
 			client.id: token,
 		}, client.group); err != nil {
 			g.Log().Errorf(ctx, "close client error, %v", err)

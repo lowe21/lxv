@@ -27,6 +27,8 @@ type Socket struct {
 	rwMutex     sync.RWMutex
 	wg          sync.WaitGroup
 	started     atomic.Bool
+	onConnect   atomic.Pointer[ClientCallback]
+	onClose     atomic.Pointer[ClientCallback]
 }
 
 func (s *Socket) Start() {
@@ -91,6 +93,22 @@ func (s *Socket) Connect(request *ghttp.Request, clientID string, group ...strin
 	return
 }
 
+func (s *Socket) OnConnect(callback ClientCallback) {
+	if callback != nil {
+		s.onConnect.Store(&callback)
+	} else {
+		s.onConnect.Store(nil)
+	}
+}
+
+func (s *Socket) OnClose(callback ClientCallback) {
+	if callback != nil {
+		s.onClose.Store(&callback)
+	} else {
+		s.onClose.Store(nil)
+	}
+}
+
 func (s *Socket) Stop() {
 	s.rwMutex.Lock()
 	defer s.rwMutex.Unlock()
@@ -111,6 +129,6 @@ func (s *Socket) Stop() {
 	}
 
 	if err := s.register.DeleteNode(); err != nil {
-		g.Log().Errorf(s.ctx, "unregister client error, %v", err)
+		g.Log().Errorf(s.ctx, "unregister node error, %v", err)
 	}
 }

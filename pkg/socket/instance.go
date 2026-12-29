@@ -67,8 +67,16 @@ func Notice(ctx context.Context, message []byte, clientIDs []string, group ...st
 	return instance().broadcaster.Notice(ctx, message, clientIDs, group...)
 }
 
-func CloseClient(ctx context.Context, message []byte, clientIDs []string, group ...string) error {
-	return instance().broadcaster.CloseClient(ctx, message, "", clientIDs, nil, group...)
+func Close(ctx context.Context, message []byte, clientIDs []string, group ...string) error {
+	return instance().broadcaster.Close(ctx, message, "", clientIDs, nil, group...)
+}
+
+func OnConnect(callback ClientCallback) {
+	instance().OnConnect(callback)
+}
+
+func OnClose(callback ClientCallback) {
+	instance().OnClose(callback)
 }
 
 func Stop() {

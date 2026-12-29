@@ -16,6 +16,8 @@ import (
 	"github.com/lowe21/lxv/pkg/validation"
 )
 
+type ClientCallback func(ctx context.Context, client *Client)
+
 type Client struct {
 	*Socket
 	conn      *websocket.Conn
@@ -29,6 +31,18 @@ type Client struct {
 	cancel    context.CancelFunc
 	startOnce sync.Once
 	closeOnce sync.Once
+}
+
+func (c *Client) ID() string {
+	return c.id
+}
+
+func (c *Client) Token() string {
+	return c.token
+}
+
+func (c *Client) Group() string {
+	return c.group
 }
 
 func (c *Client) Start() {
@@ -127,6 +141,16 @@ func (c *Client) reader() {
 }
 
 func (c *Client) handler() {
+	defer func() {
+		c.Close(nil)
+		if callback := c.onClose.Load(); callback != nil {
+			c.invokeCallback(context.WithoutCancel(c.ctx), *callback, "onClose")
+		}
+	}()
+	if callback := c.onConnect.Load(); callback != nil {
+		c.invokeCallback(c.ctx, *callback, "onConnect")
+	}
+
 	for {
 		select {
 		case message := <-c.input:
@@ -171,4 +195,16 @@ func (c *Client) handler() {
 			return
 		}
 	}
+}
+
+func (c *Client) invokeCallback(ctx context.Context, callback ClientCallback, event string) {
+	if callback == nil {
+		return
+	}
+	defer func() {
+		if exception := recover(); exception != nil {
+			g.Log().Errorf(ctx, "client %s callback panic, clientID: %s, group: %s, %+v", event, c.id, c.group, exception)
+		}
+	}()
+	callback(ctx, c)
 }

@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	eventNotice      = "notice"
-	eventCloseClient = "closeClient"
+	eventNotice = "notice"
+	eventClose  = "close"
 )
 
 type Broadcast struct {
@@ -81,7 +81,7 @@ func (b *Broadcaster) Subscribe(ctx context.Context) {
 							client.TrySend(broadcast.Message)
 						}
 					}
-				case eventCloseClient:
+				case eventClose:
 					if len(broadcast.ClientIDs) > 0 {
 						for _, clientID := range broadcast.ClientIDs {
 							if client := b.connector.GetClient(clientID, broadcast.Group); client != nil {
@@ -194,10 +194,10 @@ func (b *Broadcaster) Notice(ctx context.Context, message []byte, clientIDs []st
 	return
 }
 
-func (b *Broadcaster) CloseClient(ctx context.Context, message []byte, nodeID string, clientIDs []string, clientTokens map[string]string, group ...string) (err error) {
+func (b *Broadcaster) Close(ctx context.Context, message []byte, nodeID string, clientIDs []string, clientTokens map[string]string, group ...string) (err error) {
 	if nodeID != "" {
 		_, err = b.redis.GroupPubSub().Publish(ctx, b.channelKey(), &Broadcast{
-			Event:        eventCloseClient,
+			Event:        eventClose,
 			SourceNodeID: b.options.NodeID,
 			TargetNodeID: nodeID,
 			ClientIDs:    clientIDs,
@@ -237,7 +237,7 @@ func (b *Broadcaster) CloseClient(ctx context.Context, message []byte, nodeID st
 
 				for targetNodeID, targetClientIDs := range routes {
 					if _, err = b.redis.GroupPubSub().Publish(ctx, b.channelKey(), &Broadcast{
-						Event:        eventCloseClient,
+						Event:        eventClose,
 						SourceNodeID: b.options.NodeID,
 						TargetNodeID: targetNodeID,
 						ClientIDs:    targetClientIDs,
@@ -254,7 +254,7 @@ func (b *Broadcaster) CloseClient(ctx context.Context, message []byte, nodeID st
 			}
 
 			_, err = b.redis.GroupPubSub().Publish(ctx, b.channelKey(), &Broadcast{
-				Event:        eventCloseClient,
+				Event:        eventClose,
 				SourceNodeID: b.options.NodeID,
 				Group:        b.connector.groupName(group...),
 				Message:      message,
