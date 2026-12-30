@@ -24,6 +24,7 @@ type Socket struct {
 	broadcaster *Broadcaster
 	ctx         context.Context
 	cancel      context.CancelFunc
+	mutex       sync.Mutex
 	rwMutex     sync.RWMutex
 	wg          sync.WaitGroup
 	started     atomic.Bool
@@ -32,22 +33,27 @@ type Socket struct {
 }
 
 func (s *Socket) Start() {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
 	s.rwMutex.Lock()
 	defer s.rwMutex.Unlock()
 
 	if !s.started.Load() {
-		s.ctx, s.cancel = context.WithCancel(context.Background())
-		s.started.Store(true)
-
-		if err := s.register.AddNode(s.ctx); err != nil {
-			g.Log().Errorf(s.ctx, "register node error, %v", err)
+		ctx, cancel := context.WithCancel(context.Background())
+		if err := s.register.AddNode(ctx); err != nil {
+			cancel()
+			panic(err)
 		}
 
+		s.ctx, s.cancel = ctx, cancel
+		s.started.Store(true)
+
 		s.wg.Go(func() {
-			s.register.Heartbeat(s.ctx)
+			s.register.Heartbeat(ctx)
 		})
 		s.wg.Go(func() {
-			s.broadcaster.Subscribe(s.ctx)
+			s.broadcaster.Subscribe(ctx)
 		})
 	}
 }
@@ -110,23 +116,28 @@ func (s *Socket) OnClose(callback ClientCallback) {
 }
 
 func (s *Socket) Stop() {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
 	s.rwMutex.Lock()
-	defer s.rwMutex.Unlock()
-
+	if !s.started.Load() {
+		s.rwMutex.Unlock()
+		return
+	}
 	s.started.Store(false)
-
 	if s.cancel != nil {
 		s.cancel()
 		s.cancel = nil
 	}
-
-	s.wg.Wait()
+	s.rwMutex.Unlock()
 
 	for _, group := range s.connector.GetGroups() {
 		for _, client := range s.connector.GetClients(group) {
 			client.Close([]byte("shutdown"))
 		}
 	}
+
+	s.wg.Wait()
 
 	if err := s.register.DeleteNode(); err != nil {
 		g.Log().Errorf(s.ctx, "unregister node error, %v", err)

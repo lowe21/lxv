@@ -3,6 +3,7 @@ package socket
 import (
 	"context"
 	"maps"
+	"slices"
 	"sync"
 
 	"github.com/redis/go-redis/v9"
@@ -23,9 +24,17 @@ redis.call('EXPIRE', KEYS[2], ARGV[4])
 return {nodeID or '', token}
 `)
 	renewClientsScript = redis.NewScript(`
-local ttl = ARGV[1]
-for i = 2, #ARGV, 2 do
-    redis.call('HSETNX', KEYS[1], ARGV[i], ARGV[i + 1])
+local nodeID = ARGV[1]
+local ttl = ARGV[2]
+for i = 3, #ARGV, 2 do
+    local clientID = ARGV[i]
+    local owner = redis.call('HGET', KEYS[2], clientID)
+    if not owner or owner == nodeID then
+        redis.call('HSETNX', KEYS[1], clientID, ARGV[i + 1])
+        if not owner then
+            redis.call('HSETNX', KEYS[2], clientID, nodeID)
+        end
+    end
 end
 redis.call('EXPIRE', KEYS[1], ttl)
 return 1
@@ -119,25 +128,41 @@ func (c *Connector) AddClient(ctx context.Context, client *Client) (err error) {
 }
 
 func (c *Connector) RenewClients(ctx context.Context, group string) (err error) {
-	key := c.groupNodeKey(c.options.NodeID, group)
-	ttl := int64(c.options.NodeTTL.Seconds())
-
-	value, err := c.redis.Expire(ctx, key, ttl)
-	if err != nil || value > 0 {
+	group = c.groupName(group)
+	c.rwMutex.RLock()
+	clients := make([]*Client, 0, len(c.clients[group]))
+	for _, client := range c.clients[group] {
+		clients = append(clients, client)
+	}
+	c.rwMutex.RUnlock()
+	if len(clients) == 0 {
 		return
 	}
 
-	c.rwMutex.RLock()
-	defer c.rwMutex.RUnlock()
+	redisClient := c.redis.Client().(redis.UniversalClient)
+	keys := []string{c.groupNodeKey(c.options.NodeID, group), c.groupKey(group)}
+	args := make([]any, 2, min(c.options.RenewBatchSize, len(clients))*2+2)
+	args[0], args[1] = c.options.NodeID, int64(c.options.NodeTTL.Seconds())
 
-	clients := c.clients[c.groupName(group)]
-	if len(clients) > 0 {
-		args := make([]any, 0, len(clients)*2+1)
-		args = append(args, ttl)
-		for _, client := range clients {
-			args = append(args, client.id, client.token)
+	for chunk := range slices.Chunk(clients, c.options.RenewBatchSize) {
+		if err = ctx.Err(); err != nil {
+			return
 		}
-		err = renewClientsScript.Run(ctx, c.redis.Client().(redis.UniversalClient), []string{key}, args...).Err()
+
+		c.rwMutex.RLock()
+		args = args[:2]
+		for _, client := range chunk {
+			if c.clients[group][client.id] == client {
+				args = append(args, client.id, client.token)
+			}
+		}
+		if len(args) > 2 {
+			err = renewClientsScript.Run(ctx, redisClient, keys, args...).Err()
+		}
+		c.rwMutex.RUnlock()
+		if err != nil {
+			return
+		}
 	}
 
 	return

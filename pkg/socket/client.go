@@ -3,8 +3,10 @@ package socket
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 
@@ -47,13 +49,17 @@ func (c *Client) Group() string {
 
 func (c *Client) Start() {
 	c.startOnce.Do(func() {
-		go c.writer()
-		go c.reader()
-		go c.handler()
+		c.wg.Go(c.writer)
+		c.wg.Go(c.reader)
+		c.wg.Go(c.handler)
 	})
 }
 
 func (c *Client) Send(message []byte) {
+	if c.isDone() {
+		return
+	}
+
 	timer := time.NewTimer(c.options.WriteTimeout)
 	defer timer.Stop()
 
@@ -66,6 +72,10 @@ func (c *Client) Send(message []byte) {
 }
 
 func (c *Client) TrySend(message []byte) {
+	if c.isDone() {
+		return
+	}
+
 	select {
 	case c.output <- message:
 	case <-c.done:
@@ -80,8 +90,18 @@ func (c *Client) Close(message []byte) {
 			c.cancel()
 		}
 		close(c.done)
-		if len(message) > 0 {
-			_ = c.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, string(message)), time.Now().Add(time.Second))
+
+		text := strings.ToValidUTF8(string(message), "")
+		if len(text) > 123 {
+			end := 123
+			for !utf8.RuneStart(text[end]) {
+				end--
+			}
+			text = text[:end]
+		}
+
+		if err := c.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, text), time.Now().Add(time.Second)); err != nil && !gerror.Is(err, websocket.ErrCloseSent) {
+			g.Log().Errorf(c.ctx, "client close frame error, clientID: %s, group: %s, %v", c.id, c.group, err)
 		}
 		_ = c.conn.Close()
 		if err := c.connector.DeleteClient(c); err != nil {
@@ -154,42 +174,21 @@ func (c *Client) handler() {
 	for {
 		select {
 		case message := <-c.input:
+			if c.ctx.Err() != nil {
+				return
+			}
+
 			input := &Input{}
 			if err := gconv.Scan(message, input); err != nil {
 				c.Send(Message(input.ID, input.Event, errcode.New(errcode.ErrInvalidParam, "message body should be a json object format")))
 				continue
 			}
 
-			if err := func() (err error) {
-				defer func() {
-					if exception := recover(); exception != nil {
-						g.Log().Errorf(c.ctx, "event handler panic, %+v", exception)
-						err = errcode.New(exception)
-					} else {
-						if err != nil {
-							g.Log().Error(c.ctx, gerror.Wrap(err, fmt.Sprintf("%s %s %v", input.ID, input.Event, input.Data)))
-						}
-					}
-				}()
-
-				if err = validation.Validator(c.ctx, input, input); err != nil {
-					return
-				}
-
-				event, err := GetEvent(input.Event)
-				if err != nil {
-					return
-				}
-
-				data, err := event.Handler(c.ctx, input)
-				if err != nil {
-					return
-				}
-
-				c.Send(Message(input.ID, input.Event, data))
-				return
-			}(); err != nil {
+			data, err := c.invokeEvent(c.ctx, input)
+			if err != nil {
 				c.Send(Message(input.ID, input.Event, err))
+			} else {
+				c.Send(Message(input.ID, input.Event, data))
 			}
 		case <-c.done:
 			return
@@ -207,4 +206,40 @@ func (c *Client) invokeCallback(ctx context.Context, callback ClientCallback, ev
 		}
 	}()
 	callback(ctx, c)
+}
+
+func (c *Client) invokeEvent(ctx context.Context, input *Input) (data any, err error) {
+	defer func() {
+		if exception := recover(); exception != nil {
+			g.Log().Errorf(ctx, "event handler panic, %+v", exception)
+			err = errcode.New(exception)
+		} else if err != nil {
+			g.Log().Error(ctx, gerror.Wrap(err,
+				fmt.Sprintf("%s %s %v", input.ID, input.Event, input.Data)))
+		}
+	}()
+
+	if err = validation.Validator(ctx, input, input); err != nil {
+		return
+	}
+
+	event, err := GetEvent(input.Event)
+	if err != nil {
+		return
+	}
+
+	if err = ctx.Err(); err != nil {
+		return
+	}
+
+	return event.Handler(ctx, input)
+}
+
+func (c *Client) isDone() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
 }

@@ -14,9 +14,10 @@ const (
 	redisChannel       = "broadcast"
 	nodeTTL            = "60s"
 	nodeHeartbeat      = "20s"
+	renewBatchSize     = 256
 	defaultClientGroup = "default"
-	inputQueueSize     = 64
-	outputQueueSize    = 64
+	inputQueueSize     = 128
+	outputQueueSize    = 128
 	messageMaxSize     = 512
 	pingInterval       = "60s"
 	pongTimeout        = "90s"
@@ -30,6 +31,7 @@ type Options struct {
 	NodeID             string
 	NodeTTL            time.Duration
 	NodeHeartbeat      time.Duration
+	RenewBatchSize     int
 	AllowedOrigins     []string
 	DefaultClientGroup string
 	InputQueueSize     int
@@ -69,6 +71,9 @@ func defaultOptions() *Options {
 	}
 	if options.NodeHeartbeat >= options.NodeTTL {
 		panic("options error, nodeHeartbeat must be less than nodeTTL")
+	}
+	if options.RenewBatchSize <= 0 {
+		options.RenewBatchSize = renewBatchSize
 	}
 	if options.DefaultClientGroup == "" {
 		options.DefaultClientGroup = defaultClientGroup
