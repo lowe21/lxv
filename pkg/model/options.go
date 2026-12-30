@@ -90,6 +90,19 @@ func WithScope(scope gdb.ModelHandler) Option {
 	}
 }
 
+func WithFrom[T any](dao DAO[T], subModel *gdb.Model, alias string) Option {
+	return WithScope(func(model *gdb.Model) *gdb.Model {
+		ctx := model.GetCtx()
+		db := dao.DB()
+		model = db.Model("? AS "+model.QuoteWord(alias), subModel).Ctx(ctx)
+		if tx := gdb.TXFromCtx(ctx, db.GetGroup()); tx != nil {
+			model = model.TX(tx)
+		}
+
+		return model.Safe()
+	})
+}
+
 func WithAs(alias string) Option {
 	return WithScope(func(model *gdb.Model) *gdb.Model {
 		return model.As(alias)
