@@ -82,6 +82,7 @@ func Exist[T any](ctx context.Context, dao DAO[T], opts ...Option) (exist bool, 
 	options := parseOptions(opts...)
 
 	model := dao.Ctx(ctx)
+	model = applyScopes(model, options)
 	model = applyWhere(model, options)
 
 	return model.Exist()
@@ -91,6 +92,7 @@ func Count[T any](ctx context.Context, dao DAO[T], opts ...Option) (count int, e
 	options := parseOptions(opts...)
 
 	model := dao.Ctx(ctx)
+	model = applyScopes(model, options)
 	model = applyWhere(model, options)
 
 	return model.Count()
@@ -100,6 +102,7 @@ func Sum[T any](ctx context.Context, dao DAO[T], opts ...Option) (sum float64, e
 	options := parseOptions(opts...)
 
 	model := dao.Ctx(ctx)
+	model = applyScopes(model, options)
 	model = applyWhere(model, options)
 
 	return model.Sum(options.column)
@@ -109,6 +112,7 @@ func Avg[T any](ctx context.Context, dao DAO[T], opts ...Option) (avg float64, e
 	options := parseOptions(opts...)
 
 	model := dao.Ctx(ctx)
+	model = applyScopes(model, options)
 	model = applyWhere(model, options)
 
 	return model.Avg(options.column)
@@ -127,24 +131,21 @@ func FindList[T any](ctx context.Context, dao DAO[T], opts ...Option) (entities 
 	if err != nil {
 		return
 	}
-	if options.order != "" {
-		model = model.Order(options.order)
-	}
-	if options.page <= 0 {
-		options.page = 1
-	}
-	if options.limit <= 0 {
-		options.limit = 10
-	}
 
-	result, totalCount, err := model.Page(options.page, options.limit).AllAndCount(true)
-	if err != nil {
-		return
+	return findList[T](model, options)
+}
+
+func FindListJoin[T any](ctx context.Context, model *gdb.Model, opts ...Option) (entities []*T, totalCount int, err error) {
+	options := parseOptions(opts...)
+
+	model = model.Clone().Ctx(ctx)
+	model = applyScopes(model, options)
+	if len(options.fields) > 0 {
+		model = model.Fields(options.fields...)
 	}
+	model = applyWhere(model, options)
 
-	err = result.Structs(&entities)
-
-	return
+	return findList[T](model, options)
 }
 
 func FindListUnionAll[T any](ctx context.Context, dao DAO[T], models []*gdb.Model, opts ...Option) (entities []*T, totalCount int, err error) {
@@ -156,25 +157,10 @@ func FindListUnionAll[T any](ctx context.Context, dao DAO[T], models []*gdb.Mode
 	}
 
 	model := dao.DB().Model("(?) AS `t`", dao.Ctx(ctx).UnionAll(models...)).Ctx(ctx).Unscoped()
+	model = applyScopes(model, options)
 	model = applyWhere(model, options)
-	if options.order != "" {
-		model = model.Order(options.order)
-	}
-	if options.page <= 0 {
-		options.page = 1
-	}
-	if options.limit <= 0 {
-		options.limit = 10
-	}
 
-	result, totalCount, err := model.Page(options.page, options.limit).AllAndCount(true)
-	if err != nil {
-		return
-	}
-
-	err = result.Structs(&entities)
-
-	return
+	return findList[T](model, options)
 }
 
 func FindAll[T any](ctx context.Context, dao DAO[T], opts ...Option) (entities []*T, err error) {
@@ -217,7 +203,7 @@ func FindOne[T any](ctx context.Context, dao DAO[T], opts ...Option) (entity *T,
 	}
 	if options.forUpdate {
 		model = model.LockUpdate()
-	} else if len(options.conditions) == 0 && len(options.conditionOrs) == 0 {
+	} else if len(options.scopes) == 0 && len(options.conditions) == 0 && len(options.conditionOrs) == 0 {
 		model = model.Cache(
 			cacheOption(dao.DB(), dao.Table(), options.cacheKey, time.Hour),
 		)
@@ -342,8 +328,35 @@ func DeleteCache[T any](ctx context.Context, dao DAO[T], opts ...Option) (err er
 	return
 }
 
+func applyScopes(model *gdb.Model, options *Options) *gdb.Model {
+	if len(options.scopes) > 0 {
+		model = model.Handler(options.scopes...)
+	}
+
+	return model
+}
+
+func applyWhere(model *gdb.Model, options *Options) *gdb.Model {
+	if options.omitNilCondition {
+		model = model.OmitNilWhere()
+	}
+	for _, condition := range options.conditions {
+		model = model.Where(condition)
+	}
+	for _, conditionOr := range options.conditionOrs {
+		builder := model.Builder()
+		for column, value := range conditionOr {
+			builder = builder.WhereOr(column, value)
+		}
+		model = model.Where(builder)
+	}
+
+	return model
+}
+
 func findModel[T any](ctx context.Context, dao DAO[T], options *Options) (model *gdb.Model, err error) {
 	model = dao.Ctx(ctx)
+	model = applyScopes(model, options)
 
 	if len(options.fields) > 0 {
 		model = applyWhere(model.Fields(options.fields...), options)
@@ -382,20 +395,25 @@ func findModel[T any](ctx context.Context, dao DAO[T], options *Options) (model 
 	return applyWhere(model.Fields(fields...), options), nil
 }
 
-func applyWhere(model *gdb.Model, options *Options) *gdb.Model {
-	if options.omitNilCondition {
-		model = model.OmitNilWhere()
-	}
-	for _, condition := range options.conditions {
-		model = model.Where(condition)
-	}
-	for _, conditionOr := range options.conditionOrs {
-		builder := model.Builder()
-		for column, value := range conditionOr {
-			builder = builder.WhereOr(column, value)
-		}
-		model = model.Where(builder)
+func findList[T any](model *gdb.Model, options *Options) (entities []*T, totalCount int, err error) {
+	if options.order != "" {
+		model = model.Order(options.order)
 	}
 
-	return model
+	page, limit := options.page, options.limit
+	if page <= 0 {
+		page = 1
+	}
+	if limit <= 0 {
+		limit = 10
+	}
+
+	result, totalCount, err := model.Page(page, limit).AllAndCount(true)
+	if err != nil {
+		return
+	}
+
+	err = result.Structs(&entities)
+
+	return
 }

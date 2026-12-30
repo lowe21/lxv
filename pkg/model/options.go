@@ -21,6 +21,7 @@ type Options struct {
 	conditions       []gdb.Map
 	conditionOrs     []gdb.Map
 	omitNilCondition bool
+	scopes           []gdb.ModelHandler
 	partition        gdb.Map
 	duplicate        gdb.Map
 	column           string
@@ -79,6 +80,32 @@ func WithOmitNilCondition() Option {
 	return func(options *Options) {
 		options.omitNilCondition = true
 	}
+}
+
+func WithScope(scope gdb.ModelHandler) Option {
+	return func(options *Options) {
+		if scope != nil {
+			options.scopes = append(options.scopes, scope)
+		}
+	}
+}
+
+func WithAs(alias string) Option {
+	return WithScope(func(model *gdb.Model) *gdb.Model {
+		return model.As(alias)
+	})
+}
+
+func WithInnerJoin(args ...string) Option {
+	return WithScope(func(model *gdb.Model) *gdb.Model {
+		return model.InnerJoin(args...)
+	})
+}
+
+func WithLeftJoin(args ...string) Option {
+	return WithScope(func(model *gdb.Model) *gdb.Model {
+		return model.LeftJoin(args...)
+	})
 }
 
 func WithPartition(partition gdb.Map) Option {
