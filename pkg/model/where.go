@@ -1,6 +1,7 @@
 package model
 
 import (
+	"github.com/gogf/gf/v2/text/gregex"
 	"github.com/gogf/gf/v2/text/gstr"
 )
 
@@ -68,5 +69,9 @@ func WherePointInPolygon(column string) string {
 }
 
 func quoteColumn(column string) string {
-	return "`" + gstr.ReplaceByArray(column, []string{"`", "``", ".", "`.`"}) + "`"
+	if !gregex.IsMatchString("^`(?:[^`]|``)+`(?:\\.`(?:[^`]|``)+`)*$", column) {
+		column = "`" + gstr.ReplaceByArray(column, []string{"`", "``", ".", "`.`"}) + "`"
+	}
+
+	return column
 }
